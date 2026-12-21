@@ -17,7 +17,7 @@
 </script>
 
 <div class="prism-bg" aria-hidden="true">
-  <Prism />
+  <Prism splitGap={0.4} />
 </div>
 
 <main class="page">
@@ -100,24 +100,6 @@
     inset: 0;
     z-index: 0;
     pointer-events: none;
-    -webkit-mask-image: linear-gradient(
-      to right,
-      black 0%,
-      black 16%,
-      transparent 30%,
-      transparent 70%,
-      black 84%,
-      black 100%
-    );
-    mask-image: linear-gradient(
-      to right,
-      black 0%,
-      black 16%,
-      transparent 30%,
-      transparent 70%,
-      black 84%,
-      black 100%
-    );
   }
 
   .page {

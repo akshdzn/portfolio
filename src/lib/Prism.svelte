@@ -26,6 +26,7 @@
 		clickBurst: boolean;
 		intro: boolean;
 		fade: number;
+		splitGap: number;
 		scale: number;
 		lightMode: boolean;
 		paused: boolean;
@@ -263,6 +264,7 @@ uniform float uExact;
 uniform float uDecode;
 uniform float uBloom;
 uniform float uFade;
+uniform float uSplit;
 uniform float uLightMode;
 out vec4 outColor;
 
@@ -301,7 +303,21 @@ float smootherstep01(float t) {
 
 void main() {
   vec2 uv = gl_FragCoord.xy / uView;
-  vec3 col = uExact > 0.5 ? texelFetch(uScene, ivec2(gl_FragCoord.xy), 0).rgb : bicubic(uv);
+  float splitMask = 1.0;
+  if (uSplit > 0.0) {
+    float halfGap = uSplit * 0.5;
+    float sideWidth = max(0.5 - halfGap, 0.0001);
+    float distFromCenter = abs(uv.x - 0.5);
+    if (distFromCenter < halfGap) {
+      outColor = vec4(0.0);
+      return;
+    }
+    float localX = (distFromCenter - halfGap) / sideWidth;
+    float mappedX = uv.x < 0.5 ? 0.5 * (1.0 - localX) : 0.5 + 0.5 * localX;
+    splitMask = smootherstep01(localX / 0.28);
+    uv.x = mappedX;
+  }
+  vec3 col = uExact > 0.5 ? texelFetch(uScene, clamp(ivec2(uv * uSceneSize), ivec2(0), ivec2(uSceneSize) - 1), 0).rgb : bicubic(uv);
   if (uBloom > 0.0) {
     vec3 halo = texture(uBloom0, uv).rgb * 0.42;
     halo += texture(uBloom1, uv).rgb * 0.3;
@@ -311,7 +327,7 @@ void main() {
   }
   col = clamp(col * uDecode, 0.0, 1.0);
 
-  float mask = 1.0;
+  float mask = splitMask;
   float edge = uFade * 0.5;
   if (edge > 0.0) {
     mask *= smootherstep01(uv.x / edge) * smootherstep01((1.0 - uv.x) / edge);
@@ -437,6 +453,7 @@ void main() {
 		clickBurst?: boolean;
 		intro?: boolean;
 		fade?: number;
+		splitGap?: number;
 		quality?: 'low' | 'medium' | 'high';
 		resolution?: number;
 		lightMode?: boolean;
@@ -468,6 +485,7 @@ void main() {
 		clickBurst = true,
 		intro = true,
 		fade = 0,
+		splitGap = 0,
 		quality = 'high',
 		resolution,
 		lightMode = false,
@@ -506,6 +524,7 @@ void main() {
 		clickBurst,
 		intro,
 		fade: clamp(fade, 0, 1),
+		splitGap: clamp(splitGap, 0, 0.9),
 		scale: clamp(resolution ?? QUALITY[quality] ?? QUALITY.high, MIN_SCALE, 1),
 		lightMode,
 		paused,
@@ -765,6 +784,7 @@ void main() {
 			gl.uniform1f(c.uDecode, 1 / encode);
 			gl.uniform1f(c.uBloom, s.glow);
 			gl.uniform1f(c.uFade, s.fade);
+			gl.uniform1f(c.uSplit, s.splitGap);
 			gl.uniform1f(c.uLightMode, s.lightMode ? 1 : 0);
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
 			for (let unit = BLOOM_LEVELS; unit >= 0; unit--) bind(unit, null);
