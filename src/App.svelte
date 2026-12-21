@@ -4,6 +4,7 @@
   import instagramIcon from './assets/figma/instagram.svg'
   import squiggleSvg from './assets/figma/squiggle.svg'
   import ExternalLink from './lib/ExternalLink.svelte'
+  import Prism from './lib/Prism.svelte'
   import ProjectCard from './lib/ProjectCard.svelte'
   import { defaultProjects } from './lib/defaultProjects'
   import type { Project } from './lib/types'
@@ -14,6 +15,10 @@
 
   let { projects = defaultProjects }: Props = $props()
 </script>
+
+<div class="prism-bg" aria-hidden="true">
+  <Prism />
+</div>
 
 <main class="page">
   <div class="content">
@@ -90,11 +95,37 @@
 </main>
 
 <style>
+  .prism-bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(
+      to right,
+      black 0%,
+      black 16%,
+      transparent 30%,
+      transparent 70%,
+      black 84%,
+      black 100%
+    );
+    mask-image: linear-gradient(
+      to right,
+      black 0%,
+      black 16%,
+      transparent 30%,
+      transparent 70%,
+      black 84%,
+      black 100%
+    );
+  }
+
   .page {
+    position: relative;
+    z-index: 1;
     min-height: 100svh;
     display: flex;
     justify-content: center;
-    background-color: var(--bg);
   }
 
   .content {
@@ -227,6 +258,10 @@
   }
 
   @media (max-width: 540px) {
+    .prism-bg {
+      opacity: 0;
+    }
+
     .content {
       width: 100%;
       padding: 64px 24px 48px;
