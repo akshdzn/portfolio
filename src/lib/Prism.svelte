@@ -93,11 +93,9 @@ float layeredNoise(vec2 fragPx) {
   vec2 p = mod(fragPx + vec2(uTime * 30.0, -uTime * 21.0), 1024.0);
   vec2 q = rot30() * p;
   float n = 0.0;
-  n += 0.40 * hash21(q);
-  n += 0.25 * hash21(q * 2.0 + 17.0);
+  n += 0.50 * hash21(q);
+  n += 0.30 * hash21(q * 2.0 + 17.0);
   n += 0.20 * hash21(q * 4.0 + 47.0);
-  n += 0.10 * hash21(q * 8.0 + 113.0);
-  n += 0.05 * hash21(q * 16.0 + 191.0);
   return n;
 }
 
@@ -108,9 +106,9 @@ float edgeFade(vec2 frag, vec2 res, vec2 offset) {
   float q = x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
   float s = q * 0.5;
   s = pow(s, 1.5);
-  float tail = 1.0 - pow(1.0 - s, 2.0);
+  float tail = 1.0 - (1.0 - s) * (1.0 - s);
   s = mix(s, tail, 0.2);
-  float dn = (layeredNoise(frag * 0.15) - 0.5) * 0.0015 * s;
+  float dn = (hash21(frag * 0.15) - 0.5) * 0.0015 * s;
   return clamp(s + dn, 0.0, 1.0);
 }
 
@@ -135,57 +133,64 @@ void main() {
   float n = layeredNoise(frag);
   float amp = clamp(uDistort, 0.0, 50.0) * 0.15;
   float edge = 0.5 - 0.35 * (uRayWidth - 1.0);
+  float edgeHi = edge + 0.2;
+  float hasTwist = uTwist != 0.0 ? 1.0 : 0.0;
+  float hasDistort = amp > 0.0 ? 1.0 : 0.0;
+  float hasRays = uRayCount > 0 ? 1.0 : 0.0;
   mat2 twist = mat2(1.0);
-  if (uTwist != 0.0) {
+  if (hasTwist > 0.5) {
     float a = uTwist * length(centered) / uResolution.y;
     float c = cos(a);
     float s = sin(a);
     twist = mat2(c, s, -s, c);
   }
 
-  for (int i = 0; i < 44; ++i) {
+  for (int i = 0; i < 32; ++i) {
     vec3 P = marchT * dir;
     P.z -= 2.0;
     float rad = length(P);
-    vec3 Pl = P * (10.0 / max(rad, 1e-6));
-    if (uTwist != 0.0) Pl.xy = twist * Pl.xy;
-    Pl = uOrient * Pl;
+    if (rad >= 5.0 && marchT > 2.5) break;
+    float stepLen = min(rad - 0.3, n * jitterAmp) + 0.135;
 
-    float stepLen = min(rad - 0.3, n * jitterAmp) + 0.1;
+    if (rad < 5.0) {
+      vec3 Pl = P * (10.0 / max(rad, 1e-6));
+      if (hasTwist > 0.5) Pl.xy = twist * Pl.xy;
+      Pl = uOrient * Pl;
 
-    vec3 Pb = Pl;
-    if (amp > 0.0) {
-      float grow = smoothstep(0.35, 3.0, marchT);
-      float a1 = amp * grow * bendAngle(Pl * 0.6, t);
-      float a2 = 0.5 * amp * grow * bendAngle(Pl.zyx * 0.5 + 3.1, t * 0.9);
-      Pb.xz = rot2(Pb.xz, a1);
-      Pb.xy = rot2(Pb.xy, a2);
+      vec3 Pb = Pl;
+      if (hasDistort > 0.5) {
+        float grow = smoothstep(0.35, 3.0, marchT);
+        float a1 = amp * grow * bendAngle(Pl * 0.6, t);
+        float a2 = 0.5 * amp * grow * bendAngle(Pl.zyx * 0.5 + 3.1, t * 0.9);
+        Pb.xz = rot2(Pb.xz, a1);
+        Pb.xy = rot2(Pb.xy, a2);
+      }
+
+      float rayPattern = smoothstep(
+        edge,
+        edgeHi,
+        sin(Pb.x + cos(Pb.y) * cos(Pb.z)) * sin(Pb.z + sin(Pb.y) * cos(Pb.x + t))
+      );
+
+      if (hasRays > 0.5) {
+        float ang = atan(Pb.y, Pb.x);
+        float comb = 0.5 + 0.5 * cos(float(uRayCount) * ang);
+        comb = comb * comb * comb;
+        rayPattern *= smoothstep(0.15, 0.95, comb);
+      }
+
+      float depth = marchT - uFlow;
+      vec3 spectral;
+      if (uColorCount > 0) {
+        float saw = fract(depth * 0.25);
+        float tRay = saw * saw * (3.0 - 2.0 * saw);
+        spectral = 2.0 * texture(uGradient, vec2(clamp(tRay, 0.0, 1.0), 0.5)).rgb;
+      } else {
+        spectral = 1.0 + cos(depth * 3.0 + vec3(0.0, 1.0, 2.0));
+      }
+
+      col += (0.068 / (0.4 + stepLen)) * smoothstep(5.0, 0.0, rad) * spectral * rayPattern;
     }
-
-    float rayPattern = smoothstep(
-      edge,
-      edge + 0.2,
-      sin(Pb.x + cos(Pb.y) * cos(Pb.z)) * sin(Pb.z + sin(Pb.y) * cos(Pb.x + t))
-    );
-
-    if (uRayCount > 0) {
-      float ang = atan(Pb.y, Pb.x);
-      float comb = 0.5 + 0.5 * cos(float(uRayCount) * ang);
-      comb = pow(comb, 3.0);
-      rayPattern *= smoothstep(0.15, 0.95, comb);
-    }
-
-    float depth = marchT - uFlow;
-    vec3 spectral;
-    if (uColorCount > 0) {
-      float saw = fract(depth * 0.25);
-      float tRay = saw * saw * (3.0 - 2.0 * saw);
-      spectral = 2.0 * texture(uGradient, vec2(clamp(tRay, 0.0, 1.0), 0.5)).rgb;
-    } else {
-      spectral = 1.0 + cos(depth * 3.0 + vec3(0.0, 1.0, 2.0));
-    }
-
-    col += (0.05 / (0.4 + stepLen)) * smoothstep(5.0, 0.0, rad) * spectral * rayPattern;
     marchT += stepLen;
   }
 
@@ -350,7 +355,7 @@ void main() {
   }
 }`;
 
-	const QUALITY: Record<string, number> = { low: 0.35, medium: 0.5, high: 0.7 };
+	const QUALITY: Record<string, number> = { low: 0.3, medium: 0.42, high: 0.55 };
 	const MIN_SCALE = 0.2;
 	const INTRO_SECONDS = 2.4;
 	const PULSE_LIFE = 1.5;
@@ -665,12 +670,14 @@ void main() {
 			const exact = sceneWidth === width && sceneHeight === height;
 			gl.bindVertexArray(vao);
 			allocate(scene, sceneWidth, sceneHeight);
-			levels.forEach((pair, index) => {
-				const levelWidth = Math.max(1, Math.round(cssWidth / 2 ** (index + 1)));
-				const levelHeight = Math.max(1, Math.round(cssHeight / 2 ** (index + 1)));
-				allocate(pair[0], levelWidth, levelHeight);
-				allocate(pair[1], levelWidth, levelHeight);
-			});
+			if (s.glow > 0) {
+				levels.forEach((pair, index) => {
+					const levelWidth = Math.max(1, Math.round(cssWidth / 2 ** (index + 1)));
+					const levelHeight = Math.max(1, Math.round(cssHeight / 2 ** (index + 1)));
+					allocate(pair[0], levelWidth, levelHeight);
+					allocate(pair[1], levelWidth, levelHeight);
+				});
+			}
 			uploadGradient(s.colors);
 
 			const toScene = sceneWidth / cssWidth;
@@ -774,10 +781,12 @@ void main() {
 			const c = pass(null, compositeProgram);
 			bind(0, scene.texture);
 			gl.uniform1i(c.uScene, 0);
-			levels.forEach(([front], index) => {
-				bind(index + 1, front.texture);
-				gl.uniform1i(c[`uBloom${index}`], index + 1);
-			});
+			if (s.glow > 0) {
+				levels.forEach(([front], index) => {
+					bind(index + 1, front.texture);
+					gl.uniform1i(c[`uBloom${index}`], index + 1);
+				});
+			}
 			gl.uniform2f(c.uSceneSize, sceneWidth, sceneHeight);
 			gl.uniform2f(c.uView, width, height);
 			gl.uniform1f(c.uExact, exact ? 1 : 0);
@@ -787,7 +796,10 @@ void main() {
 			gl.uniform1f(c.uSplit, s.splitGap);
 			gl.uniform1f(c.uLightMode, s.lightMode ? 1 : 0);
 			gl.drawArrays(gl.TRIANGLES, 0, 3);
-			for (let unit = BLOOM_LEVELS; unit >= 0; unit--) bind(unit, null);
+			if (s.glow > 0) {
+				for (let unit = BLOOM_LEVELS; unit >= 1; unit--) bind(unit, null);
+			}
+			bind(0, null);
 		};
 
 		const tune = (interval: number) => {
@@ -869,7 +881,7 @@ void main() {
 			const s = settings;
 			const width = Math.max(1, container.clientWidth);
 			const height = Math.max(1, container.clientHeight);
-			const ratio = Math.min(s.dpr || window.devicePixelRatio || 1, 2);
+			const ratio = Math.min(s.dpr || window.devicePixelRatio || 1, 1.5);
 			canvas.width = Math.max(1, Math.round(width * ratio));
 			canvas.height = Math.max(1, Math.round(height * ratio));
 			render();

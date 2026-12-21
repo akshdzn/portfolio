@@ -1,8 +1,8 @@
 <script lang="ts">
+  import { annotate } from '@shardsui/notation'
   import faceIcon from './assets/figma/face.svg'
   import githubIcon from './assets/figma/github.svg'
   import instagramIcon from './assets/figma/instagram.svg'
-  import squiggleSvg from './assets/figma/squiggle.svg'
   import ExternalLink from './lib/ExternalLink.svelte'
   import Prism from './lib/Prism.svelte'
   import ProjectCard from './lib/ProjectCard.svelte'
@@ -14,6 +14,22 @@
   }
 
   let { projects = defaultProjects }: Props = $props()
+
+  let broskiEl = $state<HTMLSpanElement>()
+
+  $effect(() => {
+    if (!broskiEl) return
+    const annotation = annotate(broskiEl, {
+      type: 'underline',
+      color: '#fe0554',
+      strokeWidth: 2,
+      padding: { bottom: 1 },
+      iterations: 1,
+      wobble: 5
+    })
+    annotation.show()
+    return () => annotation.remove()
+  })
 </script>
 
 <div class="prism-bg" aria-hidden="true">
@@ -52,10 +68,7 @@
 
     <p class="recent type-text-medium">
       I’ve been recently exploring Linux and developing
-      <span class="broski">
-        Broski
-        <img src={squiggleSvg} alt="" class="squiggle" width="46" height="5" />
-      </span>
+      <span class="broski" bind:this={broskiEl}>Broski</span>
     </p>
 
     {#if projects.length > 0}
@@ -192,18 +205,7 @@
   }
 
   .broski {
-    position: relative;
     display: inline-block;
-  }
-
-  .squiggle {
-    position: absolute;
-    left: 0;
-    bottom: -5px;
-    width: 100%;
-    height: 6px;
-    display: block;
-    pointer-events: none;
   }
 
   .section-heading {
