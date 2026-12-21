@@ -6,6 +6,7 @@
   import Prism from './lib/Prism.svelte'
   import ProjectCard from './lib/ProjectCard.svelte'
   import RichText from './lib/RichText.svelte'
+  import Tooltip from './lib/Tooltip.svelte'
   import { defaultProjects } from './lib/defaultProjects'
   import type { Project } from './lib/types'
 
@@ -14,6 +15,12 @@
   }
 
   let { projects = defaultProjects }: Props = $props()
+
+  const contactInfo = {
+    github: 'https://github.com/akshdzn',
+    instagram: 'https://instagram.com/akshznd',
+    email: 'akshdzn@gmail.com',
+  }
 </script>
 
 <div class="prism-bg" aria-hidden="true">
@@ -32,12 +39,38 @@
 
         <p class="headline-row type-display-medium">
           <span>A software engineer</span>
-          <img src={githubIcon} alt="GitHub" class="social-icon" width="29" height="29" />
+          <span class="tooltip-trigger">
+            <a
+              href={contactInfo.github}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="GitHub"
+              class="icon-link"
+            >
+              <img src={githubIcon} alt="" class="social-icon" width="29" height="29" />
+            </a>
+            <span class="tooltip-slot">
+              <Tooltip LinkText="GitHub" />
+            </span>
+          </span>
         </p>
 
         <p class="headline-row type-display-medium">
           <span>and Designer</span>
-          <img src={instagramIcon} alt="Instagram" class="social-icon" width="29" height="29" />
+          <span class="tooltip-trigger">
+            <a
+              href={contactInfo.instagram}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Instagram"
+              class="icon-link"
+            >
+              <img src={instagramIcon} alt="" class="social-icon" width="29" height="29" />
+            </a>
+            <span class="tooltip-slot">
+              <Tooltip LinkText="Instagram" />
+            </span>
+          </span>
         </p>
       </div>
 
@@ -78,13 +111,13 @@
 
       <div class="contacts-list">
         <ExternalLink
-          href="mailto:akshay@example.com"
+          href="mailto:{contactInfo.email}"
           label="Email"
           size="md"
           external={false}
         />
         <ExternalLink
-          href="https://instagram.com"
+          href={contactInfo.instagram}
           label="Instagram"
           size="md"
         />
@@ -150,6 +183,46 @@
     height: 33px;
     display: block;
     flex-shrink: 0;
+  }
+
+  .tooltip-trigger {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .icon-link {
+    display: inline-flex;
+    border-radius: 6px;
+    transition: opacity 150ms ease;
+  }
+
+  .icon-link:hover {
+    opacity: 0.72;
+  }
+
+  .icon-link:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+  }
+
+  .tooltip-slot {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    transform: translateX(-50%) translateY(4px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 20;
+    transition:
+      opacity 150ms ease,
+      transform 150ms ease;
+  }
+
+  .tooltip-trigger:hover .tooltip-slot,
+  .tooltip-trigger:focus-within .tooltip-slot {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
   }
 
   .tagline {
