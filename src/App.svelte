@@ -1,11 +1,11 @@
 <script lang="ts">
-  import { annotate } from '@shardsui/notation'
   import faceIcon from './assets/figma/face.svg'
   import githubIcon from './assets/figma/github.svg'
   import instagramIcon from './assets/figma/instagram.svg'
   import ExternalLink from './lib/ExternalLink.svelte'
   import Prism from './lib/Prism.svelte'
   import ProjectCard from './lib/ProjectCard.svelte'
+  import RichText from './lib/RichText.svelte'
   import { defaultProjects } from './lib/defaultProjects'
   import type { Project } from './lib/types'
 
@@ -14,22 +14,6 @@
   }
 
   let { projects = defaultProjects }: Props = $props()
-
-  let broskiEl = $state<HTMLSpanElement>()
-
-  $effect(() => {
-    if (!broskiEl) return
-    const annotation = annotate(broskiEl, {
-      type: 'underline',
-      color: '#fe0554',
-      strokeWidth: 2,
-      padding: { bottom: 1 },
-      iterations: 1,
-      wobble: 5
-    })
-    annotation.show()
-    return () => annotation.remove()
-  })
 </script>
 
 <div class="prism-bg" aria-hidden="true">
@@ -67,8 +51,10 @@
     </header>
 
     <p class="recent type-text-medium">
-      I’ve been recently exploring Linux and developing
-      <span class="broski" bind:this={broskiEl}>Broski</span>
+      <RichText
+        text="I’ve been recently exploring Linux and developing [Broski](https://github.com/akshdzn/broski)"
+        underlineColor="var(--accent-pink)"
+      />
     </p>
 
     {#if projects.length > 0}
@@ -202,10 +188,6 @@
     font-size: 18px;
     line-height: 1.3;
     color: var(--text);
-  }
-
-  .broski {
-    display: inline-block;
   }
 
   .section-heading {

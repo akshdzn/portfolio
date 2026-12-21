@@ -1,5 +1,6 @@
 <script lang="ts">
   import ExternalLink from './ExternalLink.svelte'
+  import RichText from './RichText.svelte'
   import type { Project } from './types'
 
   interface Props {
@@ -24,7 +25,9 @@
   </div>
 
   <div class="project-body">
-    <p class="project-description type-text-regular">{project.description}</p>
+    <p class="project-description type-text-regular">
+      <RichText text={project.description} />
+    </p>
 
     {#if project.githubUrl || project.websiteUrl}
       <div class="project-links">
