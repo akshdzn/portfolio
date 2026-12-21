@@ -21,10 +21,22 @@
     instagram: 'https://instagram.com/akshznd',
     email: 'akshdzn@gmail.com',
   }
+
+  let isMobile = $state(false)
+
+  $effect(() => {
+    const mq = window.matchMedia('(max-width: 768px)')
+    const sync = () => {
+      isMobile = mq.matches
+    }
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  })
 </script>
 
 <div class="prism-bg" aria-hidden="true">
-  <Prism splitGap={0.4} />
+  <Prism splitGap={isMobile ? 0 : 0.4} />
 </div>
 
 <main class="page">
@@ -296,23 +308,83 @@
     gap: 8px;
   }
 
-  @media (max-width: 540px) {
+  @media (max-width: 1024px) {
+    .content {
+      width: 70%;
+      padding: 88px 32px 64px;
+    }
+  }
+
+  @media (max-width: 768px) {
     .prism-bg {
-      opacity: 0;
+      top: 0;
+      right: 0;
+      bottom: auto;
+      left: 0;
+      height: 42svh;
+      overflow: hidden;
+      transform: scaleY(-1);
+      mask-image: linear-gradient(to top, #000 50%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to top, #000 50%, transparent 100%);
+    }
+
+    .prism-bg :global(.prism-container) {
+      height: 200%;
     }
 
     .content {
       width: 100%;
-      padding: 64px 24px 48px;
+      padding: 132px 24px 48px;
     }
 
     .headline-row {
       white-space: normal;
       flex-wrap: wrap;
+      font-size: 24px;
+      gap: 8px;
+    }
+
+    .face-icon {
+      width: 38px;
+      height: 20px;
+    }
+
+    .social-icon {
+      width: 29px;
+      height: 29px;
+    }
+
+    .tagline {
+      max-width: 100%;
+      font-size: 17px;
+    }
+
+    .recent {
+      margin-top: 32px;
+      font-size: 17px;
+    }
+
+    .projects {
+      margin-top: 32px;
     }
 
     .projects-grid {
       grid-template-columns: 1fr;
+      row-gap: 24px;
+    }
+
+    .contacts {
+      margin-top: 36px;
+    }
+  }
+
+  @media (max-width: 420px) {
+    .content {
+      padding: 120px 18px 40px;
+    }
+
+    .headline-row {
+      font-size: 22px;
     }
   }
 </style>
