@@ -3,11 +3,17 @@
   import { Draggable } from 'gsap/Draggable'
   import { InertiaPlugin } from 'gsap/InertiaPlugin'
   import { Physics2DPlugin } from 'gsap/Physics2DPlugin'
+  import Tooltip from './Tooltip.svelte'
 
   gsap.registerPlugin(Draggable, InertiaPlugin, Physics2DPlugin)
 
+  export interface PhysicsIcon {
+    src: string
+    name: string
+  }
+
   interface Props {
-    icons?: string[]
+    icons?: PhysicsIcon[]
     iconSize?: number
     scale?: number
     gravity?: number
@@ -42,6 +48,7 @@
     setX: (v: number) => void
     setY: (v: number) => void
     setRotation: (v: number) => void
+    setTooltipRotation: ((v: number) => void) | null
     pointerDownX: number
     pointerDownY: number
   }
@@ -94,6 +101,12 @@
       const setRotation = gsap.quickSetter(el, 'rotation', 'deg') as (
         v: number,
       ) => void
+      const tooltipOrbit = el.querySelector<HTMLSpanElement>('.tooltip-orbit')
+      const setTooltipRotation = tooltipOrbit
+        ? (gsap.quickSetter(tooltipOrbit, 'rotation', 'deg') as (
+            v: number,
+          ) => void)
+        : null
 
       gsap.set(el, {
         x: x - radius,
@@ -102,6 +115,9 @@
         width: effectiveSize,
         height: effectiveSize,
       })
+      if (tooltipOrbit) {
+        gsap.set(tooltipOrbit, { rotation: -rotation })
+      }
 
       return {
         el,
@@ -117,6 +133,7 @@
         setX,
         setY,
         setRotation,
+        setTooltipRotation,
         pointerDownX: 0,
         pointerDownY: 0,
       }
@@ -126,6 +143,7 @@
       body.setX(body.x - body.radius)
       body.setY(body.y - body.radius)
       body.setRotation(body.rotation)
+      body.setTooltipRotation?.(-body.rotation)
     }
 
     // Track pointer velocity via InertiaPlugin
@@ -159,7 +177,7 @@
         },
         onRelease(e: PointerEvent | MouseEvent | TouchEvent) {
           body.dragging = false
-          gsap.set(body.el, { zIndex: 1 })
+          gsap.set(body.el, { clearProps: 'zIndex' })
 
           const pt = 'changedTouches' in e ? e.changedTouches[0] : e
           const dx = (pt?.clientX ?? 0) - body.pointerDownX
@@ -374,9 +392,14 @@
     style:height="{height}px"
     aria-hidden="true"
   >
-    {#each icons as src, index (`${src}-${index}`)}
-      <div class="physics-icon" role="presentation">
-        <img {src} alt="" draggable="false" />
+    {#each icons as icon, index (`${icon.src}-${index}`)}
+      <div class="physics-icon tooltip-trigger" role="presentation">
+        <img src={icon.src} alt={icon.name} draggable="false" />
+        <span class="tooltip-orbit" aria-hidden="true">
+          <span class="tooltip-slot">
+            <Tooltip LinkText={icon.name} />
+          </span>
+        </span>
       </div>
     {/each}
   </div>
@@ -410,8 +433,40 @@
     justify-content: center;
   }
 
+  .physics-icon:hover {
+    z-index: 20;
+  }
+
   .physics-icon:active {
     cursor: grabbing;
+  }
+
+  .tooltip-orbit {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .tooltip-slot {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    transform: translateX(-50%) translateY(4px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 20;
+    transition:
+      opacity 150ms ease,
+      transform 150ms ease;
+  }
+
+  .tooltip-trigger:hover .tooltip-slot {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+
+  .physics-icon:active .tooltip-slot {
+    opacity: 0;
   }
 
   .physics-icon img {

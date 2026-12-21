@@ -24,13 +24,13 @@
   }
 
   const footerIcons = [
-    '/tools/affinity.png',
-    '/tools/agy.png',
-    '/tools/figma.png',
-    '/tools/npm.png',
-    '/tools/rust.png',
-    '/tools/tauri.png',
-    '/tools/zed.png',
+    { src: '/tools/affinity.png', name: 'Affinity' },
+    { src: '/tools/agy.png', name: 'Antigravity' },
+    { src: '/tools/figma.png', name: 'Figma' },
+    { src: '/tools/npm.png', name: 'npm' },
+    { src: '/tools/rust.png', name: 'Rust' },
+    { src: '/tools/tauri.png', name: 'Tauri' },
+    { src: '/tools/zed.png', name: 'Zed' },
   ]
 
   let isMobile = $state(false)
