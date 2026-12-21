@@ -348,7 +348,7 @@
 
     .content {
       width: 100%;
-      padding: 132px 24px 48px;
+      padding: 132px 24px 240px;
     }
 
     .headline-row {
@@ -394,7 +394,7 @@
 
   @media (max-width: 420px) {
     .content {
-      padding: 120px 18px 40px;
+      padding: 120px 18px 260px;
     }
 
     .headline-row {
