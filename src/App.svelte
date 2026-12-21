@@ -3,6 +3,7 @@
   import githubIcon from './assets/figma/github.svg'
   import instagramIcon from './assets/figma/instagram.svg'
   import ExternalLink from './lib/ExternalLink.svelte'
+  import PhysicsIcons from './lib/PhysicsIcons.svelte'
   import Prism from './lib/Prism.svelte'
   import ProjectCard from './lib/ProjectCard.svelte'
   import RichText from './lib/RichText.svelte'
@@ -21,6 +22,16 @@
     instagram: 'https://instagram.com/akshznd',
     email: 'akshdzn@gmail.com',
   }
+
+  const footerIcons = [
+    '/tools/affinity.png',
+    '/tools/agy.png',
+    '/tools/figma.png',
+    '/tools/npm.png',
+    '/tools/rust.png',
+    '/tools/tauri.png',
+    '/tools/zed.png',
+  ]
 
   let isMobile = $state(false)
 
@@ -136,6 +147,8 @@
       </div>
     </section>
   </div>
+
+  <PhysicsIcons icons={footerIcons} scale={1.2} />
 </main>
 
 <style>
@@ -151,7 +164,8 @@
     z-index: 1;
     min-height: 100svh;
     display: flex;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
   }
 
   .content {
