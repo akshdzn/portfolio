@@ -343,8 +343,12 @@
       resolveCollisions()
 
       for (let i = 0; i < bodies.length; i++) {
-        if (!active[i] || bodies[i].dragging) continue
-        syncBodyToDom(bodies[i])
+        const body = bodies[i]
+        if (!active[i] || body.dragging) continue
+        if (body.x < body.radius) body.x = body.radius
+        if (body.x > boundsWidth - body.radius) body.x = boundsWidth - body.radius
+        if (body.y > floorY) body.y = floorY
+        syncBodyToDom(body)
       }
     }
 
