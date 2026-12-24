@@ -51,6 +51,8 @@
     setTooltipRotation: ((v: number) => void) | null
     pointerDownX: number
     pointerDownY: number
+    prevX: number
+    dragVx: number
   }
 
   $effect(() => {
@@ -261,6 +263,8 @@
         setTooltipRotation,
         pointerDownX: 0,
         pointerDownY: 0,
+        prevX: x,
+        dragVx: 0,
       }
     })
 
@@ -288,6 +292,8 @@
           body.vx = 0
           body.vy = 0
           body.vr = 0
+          body.prevX = body.x
+          body.dragVx = 0
 
           const pt = 'touches' in e ? e.touches[0] : e
           body.pointerDownX = pt?.clientX ?? 0
@@ -324,7 +330,7 @@
 
           body.vx = Number.isFinite(velX) ? Math.max(-1800, Math.min(1800, velX)) : 0
           body.vy = Number.isFinite(velY) ? Math.max(-1800, Math.min(1800, velY)) : 0
-          body.vr = Math.max(-540, Math.min(540, body.vx * 0.45))
+          body.vr = Math.max(-540, Math.min(540, body.vr * 0.55 + body.vx * 0.35))
           body.resting = false
         },
       })
@@ -418,7 +424,30 @@
 
       for (let i = 0; i < bodies.length; i++) {
         const body = bodies[i]
-        if (!active[i] || body.dragging || body.resting) continue
+        if (!active[i]) continue
+
+        if (body.dragging) {
+          // Simulate weighted pendulum tilt while dragging
+          const instVx = dt > 0 ? (body.x - body.prevX) / dt : 0
+          body.prevX = body.x
+          const clampedVx = Math.max(-2000, Math.min(2000, instVx))
+          body.dragVx += (clampedVx - body.dragVx) * Math.min(1, dt * 16)
+
+          // Hanging weight lags behind horizontal movement, creating a clockwise tilt moving right
+          const targetAngle = Math.max(-34, Math.min(34, body.dragVx * 0.035))
+          const springK = 140
+          const damping = 10
+          const angularAccel =
+            (targetAngle - body.rotation) * springK - body.vr * damping
+          body.vr += angularAccel * dt
+          body.rotation += body.vr * dt
+
+          body.setRotation(body.rotation)
+          body.setTooltipRotation?.(-body.rotation)
+          continue
+        }
+
+        if (body.resting) continue
 
         body.vy += gravity * dt
         body.x += body.vx * dt
