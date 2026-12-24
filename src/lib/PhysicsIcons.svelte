@@ -67,6 +67,131 @@
       '(prefers-reduced-motion: reduce)',
     ).matches
 
+    // Web Audio setup for low-latency, overlapping bounce SFX with pitch & volume randomization
+    let audioCtx: AudioContext | null = null
+    let bounceBuffer: AudioBuffer | null = null
+    let dryGain: GainNode | null = null
+    let wetGain: GainNode | null = null
+    let reverbNode: ConvolverNode | null = null
+    let lastBounceSoundAt = 0
+    let disposed = false
+    const BOUNCE_SOUND_MIN_SPEED = 160
+    const BOUNCE_SOUND_MAX_SPEED = 1400
+    const BOUNCE_SOUND_COOLDOWN_MS = 35
+
+    const createReverbImpulse = (
+      ctx: AudioContext,
+      duration = 1.4,
+      decay = 2.8,
+    ) => {
+      const length = Math.floor(ctx.sampleRate * duration)
+      const impulse = ctx.createBuffer(2, length, ctx.sampleRate)
+      for (let ch = 0; ch < 2; ch++) {
+        const data = impulse.getChannelData(ch)
+        for (let i = 0; i < length; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, decay)
+        }
+      }
+      return impulse
+    }
+
+    const ensureAudioLoaded = () => {
+      if (disposed || audioCtx) return
+      const AudioContextCtor =
+        window.AudioContext ||
+        (window as Window & { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext
+      if (!AudioContextCtor) return
+
+      audioCtx = new AudioContextCtor()
+
+      dryGain = audioCtx.createGain()
+      dryGain.gain.value = 0.72
+      dryGain.connect(audioCtx.destination)
+
+      reverbNode = audioCtx.createConvolver()
+      reverbNode.buffer = createReverbImpulse(audioCtx)
+
+      wetGain = audioCtx.createGain()
+      wetGain.gain.value = 0.38
+      reverbNode.connect(wetGain)
+      wetGain.connect(audioCtx.destination)
+
+      fetch(`${import.meta.env.BASE_URL}bounce.mp3`)
+        .then((res) => {
+          if (!res.ok) throw new Error(`Failed to load bounce.mp3: ${res.status}`)
+          return res.arrayBuffer()
+        })
+        .then((data) => {
+          if (disposed || !audioCtx) return
+          return audioCtx.decodeAudioData(data)
+        })
+        .then((decoded) => {
+          if (!disposed && decoded) bounceBuffer = decoded
+        })
+        .catch(() => {
+          // Ignore audio load/decode failures silently
+        })
+    }
+
+    const unlockAudio = () => {
+      ensureAudioLoaded()
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {})
+      }
+    }
+
+    const playBounceSound = (impactSpeed: number, x: number, vx = 0) => {
+      if (reducedMotion || impactSpeed < BOUNCE_SOUND_MIN_SPEED) return
+      if (!audioCtx || !bounceBuffer || !dryGain || !reverbNode || audioCtx.state !== 'running') {
+        return
+      }
+
+      const now = performance.now()
+      if (now - lastBounceSoundAt < BOUNCE_SOUND_COOLDOWN_MS) return
+      lastBounceSoundAt = now
+
+      const source = audioCtx.createBufferSource()
+      const gain = audioCtx.createGain()
+
+      source.buffer = bounceBuffer
+      // Randomize pitch (playbackRate) and scale volume softly with velocity curve
+      source.playbackRate.value = 0.78 + Math.random() * 0.44
+      const normalizedVelocity = Math.min(
+        1,
+        Math.max(
+          0,
+          (impactSpeed - BOUNCE_SOUND_MIN_SPEED) /
+            (BOUNCE_SOUND_MAX_SPEED - BOUNCE_SOUND_MIN_SPEED),
+        ),
+      )
+      const curvedVelocity = Math.pow(normalizedVelocity, 1.8)
+      const velocityVolume = curvedVelocity * 0.42
+      gain.gain.value = Math.min(0.5, velocityVolume * (0.9 + Math.random() * 0.2))
+
+      source.connect(gain)
+
+      if (typeof audioCtx.createStereoPanner === 'function') {
+        const panner = audioCtx.createStereoPanner()
+        const posPan = boundsWidth > 0 ? (x / boundsWidth) * 2 - 1 : 0
+        // Blend horizontal stage position with a subtle bias toward the incoming direction
+        const originBias = -Math.max(-1, Math.min(1, vx / 1200)) * 0.22
+        panner.pan.value = Math.max(-1, Math.min(1, posPan * 0.85 + originBias))
+        gain.connect(panner)
+        panner.connect(dryGain)
+        panner.connect(reverbNode)
+      } else {
+        gain.connect(dryGain)
+        gain.connect(reverbNode)
+      }
+
+      source.start()
+    }
+
+    ensureAudioLoaded()
+    window.addEventListener('pointerdown', unlockAudio, { passive: true })
+    window.addEventListener('keydown', unlockAudio, { passive: true })
+
     let boundsWidth = stage.clientWidth || window.innerWidth
     let boundsHeight = stage.clientHeight || height
 
@@ -156,6 +281,7 @@
         activeCursor: 'grabbing',
         allowContextMenu: true,
         onPress(e: PointerEvent | MouseEvent | TouchEvent) {
+          unlockAudio()
           gsap.killTweensOf(body.el)
           body.dragging = true
           body.resting = false
@@ -262,6 +388,11 @@
 
           if (velAlongNormal > 0) continue
 
+          playBounceSound(
+            Math.abs(velAlongNormal),
+            (a.x + b.x) / 2,
+            (a.vx + b.vx) / 2,
+          )
           const impulse = (-(1 + bounce * 0.85) * velAlongNormal) / 2
           if (!a.dragging) {
             a.vx -= impulse * nx
@@ -301,30 +432,40 @@
 
         // Left wall
         if (body.x < body.radius) {
+          const impactSpeed = Math.abs(body.vx)
+          const incomingVx = body.vx
           body.x = body.radius
-          body.vx = Math.abs(body.vx) * bounce
+          body.vx = impactSpeed * bounce
           body.vr = body.vy * 0.2
+          playBounceSound(impactSpeed, body.x, incomingVx)
         }
 
         // Right wall
         if (body.x > boundsWidth - body.radius) {
+          const impactSpeed = Math.abs(body.vx)
+          const incomingVx = body.vx
           body.x = boundsWidth - body.radius
-          body.vx = -Math.abs(body.vx) * bounce
+          body.vx = -impactSpeed * bounce
           body.vr = -body.vy * 0.2
+          playBounceSound(impactSpeed, body.x, incomingVx)
         }
 
         // Ceiling
         if (body.y < ceilingY && body.vy < 0) {
+          const impactSpeed = Math.abs(body.vy)
           body.y = ceilingY
-          body.vy = Math.abs(body.vy) * bounce
+          body.vy = impactSpeed * bounce
+          playBounceSound(impactSpeed, body.x, body.vx)
         }
 
         // Floor
         if (body.y >= floorY) {
           body.y = floorY
           if (Math.abs(body.vy) > 45) {
-            body.vy = -Math.abs(body.vy) * bounce
+            const impactSpeed = Math.abs(body.vy)
+            body.vy = -impactSpeed * bounce
             body.vr *= 0.85
+            playBounceSound(impactSpeed, body.x, body.vx)
           } else {
             body.vy = 0
           }
@@ -377,6 +518,16 @@
     resizeObserver.observe(stage)
 
     return () => {
+      disposed = true
+      window.removeEventListener('pointerdown', unlockAudio)
+      window.removeEventListener('keydown', unlockAudio)
+      if (audioCtx) {
+        audioCtx.close().catch(() => {})
+        audioCtx = null
+        dryGain = null
+        wetGain = null
+        reverbNode = null
+      }
       gsap.ticker.remove(tick)
       resizeObserver.disconnect()
       tossTweens.forEach((t) => t.kill())
