@@ -43,6 +43,8 @@
     rotation: number
     vr: number
     radius: number
+    cornerRadius: number
+    innerHalf: number
     dragging: boolean
     resting: boolean
     setX: (v: number) => void
@@ -52,7 +54,9 @@
     pointerDownX: number
     pointerDownY: number
     prevX: number
+    prevY: number
     dragVx: number
+    dragVy: number
   }
 
   $effect(() => {
@@ -197,10 +201,29 @@
     let boundsWidth = stage.clientWidth || window.innerWidth
     let boundsHeight = stage.clientHeight || height
 
-    const getStageTopInViewport = () => stage.getBoundingClientRect().top
+    const DEG_TO_RAD = Math.PI / 180
+    const RAD_TO_DEG = 180 / Math.PI
+    const HITBOX_SCALE = 0.82
+    const CORNER_RADIUS_RATIO = 0.22
 
     const effectiveSize = iconSize * scale
-    const radius = effectiveSize / 2
+    const halfSize = effectiveSize / 2
+    const radius = halfSize * HITBOX_SCALE
+    const cornerRadius = radius * 2 * CORNER_RADIUS_RATIO
+    const innerHalf = Math.max(0, radius - cornerRadius)
+
+    const getStageTopInViewport = () => stage.getBoundingClientRect().top
+    const getFloorLineY = () => boundsHeight - 2
+    const getCeilingLineY = () =>
+      -(stage.getBoundingClientRect().top + window.scrollY)
+    const getBoxHalfExtent = (body: Body) => {
+      const rad = body.rotation * DEG_TO_RAD
+      return (
+        body.innerHalf * (Math.abs(Math.cos(rad)) + Math.abs(Math.sin(rad))) +
+        body.cornerRadius
+      )
+    }
+
     const draggables: Draggable[] = []
 
     const bodies: Body[] = elements.map((el, index) => {
@@ -218,10 +241,10 @@
         radius,
         Math.min(boundsWidth - radius, startCenter + slotOffset),
       )
-      const floorY = Math.max(radius, boundsHeight - radius - 8)
+      const floorY = Math.max(radius, boundsHeight - radius - 2)
       const spawnTop = Math.min(-180, -getStageTopInViewport() - radius)
       const y = reducedMotion ? floorY : spawnTop - index * 48 - Math.random() * 40
-      const rotation = reducedMotion ? (index % 2 === 0 ? -6 : 6) : Math.random() * 40 - 20
+      const rotation = reducedMotion ? 0 : Math.random() * 40 - 20
 
       const setX = gsap.quickSetter(el, 'x', 'px') as (v: number) => void
       const setY = gsap.quickSetter(el, 'y', 'px') as (v: number) => void
@@ -236,8 +259,8 @@
         : null
 
       gsap.set(el, {
-        x: x - radius,
-        y: y - radius,
+        x: x - halfSize,
+        y: y - halfSize,
         rotation,
         width: effectiveSize,
         height: effectiveSize,
@@ -255,6 +278,8 @@
         rotation,
         vr: reducedMotion ? 0 : (Math.random() - 0.5) * 320,
         radius,
+        cornerRadius,
+        innerHalf,
         dragging: false,
         resting: reducedMotion,
         setX,
@@ -264,15 +289,396 @@
         pointerDownX: 0,
         pointerDownY: 0,
         prevX: x,
+        prevY: y,
         dragVx: 0,
+        dragVy: 0,
       }
     })
 
     const syncBodyToDom = (body: Body) => {
-      body.setX(body.x - body.radius)
-      body.setY(body.y - body.radius)
+      body.setX(body.x - halfSize)
+      body.setY(body.y - halfSize)
       body.setRotation(body.rotation)
       body.setTooltipRotation?.(-body.rotation)
+    }
+
+    const clampBodyToBounds = (
+      body: Body,
+      floorLineY: number,
+      ceilingLineY: number,
+    ) => {
+      const extent = getBoxHalfExtent(body)
+      if (body.x < extent) body.x = extent
+      if (body.x > boundsWidth - extent) body.x = boundsWidth - extent
+      if (body.y > floorLineY - extent) body.y = floorLineY - extent
+      if (body.y < ceilingLineY + extent) body.y = ceilingLineY + extent
+    }
+
+    const applyFloorGravityTorque = (body: Body, dt: number) => {
+      const rad = body.rotation * DEG_TO_RAD
+      const c = Math.cos(rad)
+      const s = Math.sin(rad)
+
+      let maxY = -Infinity
+      const cornerXs: number[] = []
+      const cornerYs: number[] = []
+      const signs: [number, number][] = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ]
+
+      for (let i = 0; i < 4; i++) {
+        const sx = signs[i][0] * body.innerHalf
+        const sy = signs[i][1] * body.innerHalf
+        const rx = sx * c - sy * s
+        const ry = sx * s + sy * c
+        cornerXs.push(rx)
+        cornerYs.push(ry)
+        if (ry > maxY) maxY = ry
+      }
+
+      let sumRx = 0
+      let count = 0
+      for (let i = 0; i < 4; i++) {
+        if (maxY - cornerYs[i] <= 1.2) {
+          sumRx += cornerXs[i]
+          count++
+        }
+      }
+
+      const pivotRx = count > 0 ? sumRx / count : 0
+      const nearestRightAngle = Math.round(body.rotation / 90) * 90
+      const angleError = Math.abs(body.rotation - nearestRightAngle)
+
+      if (angleError < 1.2 && Math.abs(body.vr) < 35) {
+        body.rotation = nearestRightAngle
+        body.vr = 0
+        return
+      }
+
+      if (count >= 2) {
+        const angularAccel =
+          (nearestRightAngle - body.rotation) * 180 - body.vr * 16
+        body.vr += angularAccel * dt
+        return
+      }
+
+      // Single corner contact: gravitational torque tau = -pivotRx * g, I = (2/3) * r^2
+      const inertia = (2 / 3) * body.radius * body.radius
+      const alphaDeg = ((-pivotRx * gravity) / inertia) * RAD_TO_DEG
+      body.vr += alphaDeg * dt
+      body.vr *= Math.pow(0.9, dt * 60)
+
+      // Nudge off an exact unstable 45-degree corner balance
+      if (Math.abs(pivotRx) < 0.5 && Math.abs(body.vr) < 10) {
+        body.vr += (body.rotation >= nearestRightAngle ? 1 : -1) * 40 * dt
+      }
+    }
+
+    interface Contact {
+      nx: number
+      ny: number
+      overlap: number
+    }
+
+    const getRoundedSquareCollision = (
+      a: Body,
+      b: Body,
+      padding = 0,
+    ): Contact | null => {
+      const rSum = a.cornerRadius + b.cornerRadius + padding
+
+      const radA = a.rotation * DEG_TO_RAD
+      const ca = Math.cos(radA)
+      const sa = Math.sin(radA)
+      const axX = ca
+      const axY = sa
+      const ayX = -sa
+      const ayY = ca
+
+      const radB = b.rotation * DEG_TO_RAD
+      const cb = Math.cos(radB)
+      const sb = Math.sin(radB)
+      const bxX = cb
+      const bxY = sb
+      const byX = -sb
+      const byY = cb
+
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+
+      // SAT on the two inner oriented squares
+      const axes: [number, number][] = [
+        [axX, axY],
+        [ayX, ayY],
+        [bxX, bxY],
+        [byX, byY],
+      ]
+
+      let minSatOverlap = Infinity
+      let minAxisX = 0
+      let minAxisY = 1
+      let separated = false
+
+      for (let i = 0; i < 4; i++) {
+        const ux = axes[i][0]
+        const uy = axes[i][1]
+        const centerDist = dx * ux + dy * uy
+        const projA =
+          a.innerHalf *
+          (Math.abs(axX * ux + axY * uy) + Math.abs(ayX * ux + ayY * uy))
+        const projB =
+          b.innerHalf *
+          (Math.abs(bxX * ux + bxY * uy) + Math.abs(byX * ux + byY * uy))
+        const satOverlap = projA + projB - Math.abs(centerDist)
+
+        if (satOverlap <= 0) {
+          separated = true
+          break
+        }
+
+        if (satOverlap < minSatOverlap) {
+          minSatOverlap = satOverlap
+          const sign = centerDist < 0 ? -1 : 1
+          minAxisX = ux * sign
+          minAxisY = uy * sign
+        }
+      }
+
+      if (!separated) {
+        return {
+          nx: minAxisX,
+          ny: minAxisY,
+          overlap: minSatOverlap + rSum,
+        }
+      }
+
+      // Inner squares are separated: find closest point pair between them
+      let bestDistSq = Infinity
+      let bestDx = 0
+      let bestDy = 0
+
+      const testVertex = (
+        vx: number,
+        vy: number,
+        box: Body,
+        uxX: number,
+        uxY: number,
+        uyX: number,
+        uyY: number,
+        fromAToB: boolean,
+      ) => {
+        const relX = vx - box.x
+        const relY = vy - box.y
+        const lx = relX * uxX + relY * uxY
+        const ly = relX * uyX + relY * uyY
+        const clampedX = Math.max(-box.innerHalf, Math.min(box.innerHalf, lx))
+        const clampedY = Math.max(-box.innerHalf, Math.min(box.innerHalf, ly))
+        const cx = box.x + clampedX * uxX + clampedY * uyX
+        const cy = box.y + clampedX * uxY + clampedY * uyY
+
+        const diffX = fromAToB ? cx - vx : vx - cx
+        const diffY = fromAToB ? cy - vy : vy - cy
+        const distSq = diffX * diffX + diffY * diffY
+
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq
+          bestDx = diffX
+          bestDy = diffY
+        }
+      }
+
+      const signs: [number, number][] = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ]
+
+      for (let i = 0; i < 4; i++) {
+        const sx = signs[i][0]
+        const sy = signs[i][1]
+
+        const avx = a.x + (sx * axX + sy * ayX) * a.innerHalf
+        const avy = a.y + (sx * axY + sy * ayY) * a.innerHalf
+        testVertex(avx, avy, b, bxX, bxY, byX, byY, true)
+
+        const bvx = b.x + (sx * bxX + sy * byX) * b.innerHalf
+        const bvy = b.y + (sx * bxY + sy * byY) * b.innerHalf
+        testVertex(bvx, bvy, a, axX, axY, ayX, ayY, false)
+      }
+
+      if (bestDistSq >= rSum * rSum) return null
+
+      if (bestDistSq > 1e-8) {
+        const dist = Math.sqrt(bestDistSq)
+        return {
+          nx: bestDx / dist,
+          ny: bestDy / dist,
+          overlap: rSum - dist,
+        }
+      }
+
+      const centerDist = Math.hypot(dx, dy)
+      return {
+        nx: centerDist > 0.0001 ? dx / centerDist : 0,
+        ny: centerDist > 0.0001 ? dy / centerDist : 1,
+        overlap: rSum,
+      }
+    }
+
+    const active = bodies.map(() => reducedMotion)
+
+    const resolvePositions = (floorLineY: number, ceilingLineY: number) => {
+      const PUSH_ITERATIONS = 8
+      const STOP_ITERATIONS = 4
+
+      // Phase 1: push free bodies out of each other and out of dragged bodies
+      for (let iter = 0; iter < PUSH_ITERATIONS; iter++) {
+        for (let i = 0; i < bodies.length; i++) {
+          for (let j = i + 1; j < bodies.length; j++) {
+            const a = bodies[i]
+            const b = bodies[j]
+            if (!active[i] || !active[j]) continue
+
+            const contact = getRoundedSquareCollision(a, b)
+            if (!contact) continue
+
+            const { nx, ny, overlap } = contact
+
+            if (!a.dragging && !b.dragging) {
+              a.x -= nx * (overlap * 0.5)
+              a.y -= ny * (overlap * 0.5)
+              b.x += nx * (overlap * 0.5)
+              b.y += ny * (overlap * 0.5)
+            } else if (a.dragging && !b.dragging) {
+              b.x += nx * overlap
+              b.y += ny * overlap
+              b.resting = false
+            } else if (!a.dragging && b.dragging) {
+              a.x -= nx * overlap
+              a.y -= ny * overlap
+              a.resting = false
+            }
+          }
+        }
+
+        for (let i = 0; i < bodies.length; i++) {
+          if (!active[i]) continue
+          clampBodyToBounds(bodies[i], floorLineY, ceilingLineY)
+        }
+      }
+
+      // Phase 2: stop dragged bodies against any remaining overlap (e.g., when
+      // a free body is pinned against a wall, floor, ceiling, or another icon)
+      for (let iter = 0; iter < STOP_ITERATIONS; iter++) {
+        for (let i = 0; i < bodies.length; i++) {
+          for (let j = i + 1; j < bodies.length; j++) {
+            const a = bodies[i]
+            const b = bodies[j]
+            if (!active[i] || !active[j]) continue
+
+            const contact = getRoundedSquareCollision(a, b)
+            if (!contact) continue
+
+            const { nx, ny, overlap } = contact
+
+            if (a.dragging && !b.dragging) {
+              a.x -= nx * overlap
+              a.y -= ny * overlap
+            } else if (!a.dragging && b.dragging) {
+              b.x += nx * overlap
+              b.y += ny * overlap
+            } else {
+              a.x -= nx * (overlap * 0.5)
+              a.y -= ny * (overlap * 0.5)
+              b.x += nx * (overlap * 0.5)
+              b.y += ny * (overlap * 0.5)
+            }
+          }
+        }
+
+        for (let i = 0; i < bodies.length; i++) {
+          if (!active[i]) continue
+          clampBodyToBounds(bodies[i], floorLineY, ceilingLineY)
+        }
+      }
+    }
+
+    const resolveVelocityImpulses = () => {
+      for (let i = 0; i < bodies.length; i++) {
+        for (let j = i + 1; j < bodies.length; j++) {
+          const a = bodies[i]
+          const b = bodies[j]
+          if (!active[i] || !active[j]) continue
+
+          const contact = getRoundedSquareCollision(
+            a,
+            b,
+            a.dragging || b.dragging ? 1 : 0,
+          )
+          if (!contact) continue
+
+          const { nx, ny } = contact
+
+          const avx = a.dragging ? a.dragVx : a.vx
+          const avy = a.dragging ? a.dragVy : a.vy
+          const bvx = b.dragging ? b.dragVx : b.vx
+          const bvy = b.dragging ? b.dragVy : b.vy
+
+          const rvx = bvx - avx
+          const rvy = bvy - avy
+          const velAlongNormal = rvx * nx + rvy * ny
+
+          if (velAlongNormal > 0) continue
+
+          playBounceSound(
+            Math.abs(velAlongNormal),
+            (a.x + b.x) / 2,
+            (avx + bvx) / 2,
+          )
+          const impulse = (-(1 + bounce * 0.85) * velAlongNormal) / 2
+          if (!a.dragging) {
+            a.vx -= impulse * nx
+            a.vy -= impulse * ny
+            a.vr += impulse * nx * 0.25
+            a.resting = false
+          }
+          if (!b.dragging) {
+            b.vx += impulse * nx
+            b.vy += impulse * ny
+            b.vr -= impulse * nx * 0.25
+            b.resting = false
+          }
+        }
+      }
+    }
+
+    const moveDraggedBody = (body: Body, targetX: number, targetY: number) => {
+      const floorLineY = getFloorLineY()
+      const ceilingLineY = getCeilingLineY()
+
+      const dx = targetX - body.x
+      const dy = targetY - body.y
+      const dist = Math.hypot(dx, dy)
+      const maxStep = Math.max(4, radius * 0.25)
+      const steps = Math.min(24, Math.max(1, Math.ceil(dist / maxStep)))
+      const stepX = dx / steps
+      const stepY = dy / steps
+
+      for (let s = 0; s < steps; s++) {
+        body.x += stepX
+        body.y += stepY
+        clampBodyToBounds(body, floorLineY, ceilingLineY)
+        resolvePositions(floorLineY, ceilingLineY)
+      }
+
+      for (let i = 0; i < bodies.length; i++) {
+        if (!active[i]) continue
+        syncBodyToDom(bodies[i])
+      }
     }
 
     // Track pointer velocity via InertiaPlugin
@@ -293,7 +699,9 @@
           body.vy = 0
           body.vr = 0
           body.prevX = body.x
+          body.prevY = body.y
           body.dragVx = 0
+          body.dragVy = 0
 
           const pt = 'touches' in e ? e.touches[0] : e
           body.pointerDownX = pt?.clientX ?? 0
@@ -304,8 +712,9 @@
         onDrag() {
           const propX = Number(gsap.getProperty(body.el, 'x'))
           const propY = Number(gsap.getProperty(body.el, 'y'))
-          body.x = propX + body.radius
-          body.y = propY + body.radius
+          const targetX = propX + halfSize
+          const targetY = propY + halfSize
+          moveDraggedBody(body, targetX, targetY)
         },
         onRelease(e: PointerEvent | MouseEvent | TouchEvent) {
           body.dragging = false
@@ -339,7 +748,6 @@
     })
 
     // Initial staggered toss-in using GSAP delayed calls (and Physics2D feel)
-    const active = bodies.map(() => reducedMotion)
     const tossTweens: gsap.core.Tween[] = []
 
     if (!reducedMotion) {
@@ -355,72 +763,10 @@
       })
     }
 
-    const resolveCollisions = () => {
-      for (let i = 0; i < bodies.length; i++) {
-        for (let j = i + 1; j < bodies.length; j++) {
-          const a = bodies[i]
-          const b = bodies[j]
-          if (!active[i] || !active[j]) continue
-
-          const dx = b.x - a.x
-          const dy = b.y - a.y
-          const dist = Math.hypot(dx, dy)
-          const minDist = a.radius + b.radius
-
-          if (dist === 0 || dist >= minDist) continue
-
-          const nx = dx / dist
-          const ny = dy / dist
-          const overlap = minDist - dist
-
-          if (!a.dragging && !b.dragging) {
-            a.x -= nx * (overlap / 2)
-            a.y -= ny * (overlap / 2)
-            b.x += nx * (overlap / 2)
-            b.y += ny * (overlap / 2)
-          } else if (a.dragging && !b.dragging) {
-            b.x += nx * overlap
-            b.y += ny * overlap
-            b.resting = false
-          } else if (!a.dragging && b.dragging) {
-            a.x -= nx * overlap
-            a.y -= ny * overlap
-            a.resting = false
-          }
-
-          const rvx = b.vx - a.vx
-          const rvy = b.vy - a.vy
-          const velAlongNormal = rvx * nx + rvy * ny
-
-          if (velAlongNormal > 0) continue
-
-          playBounceSound(
-            Math.abs(velAlongNormal),
-            (a.x + b.x) / 2,
-            (a.vx + b.vx) / 2,
-          )
-          const impulse = (-(1 + bounce * 0.85) * velAlongNormal) / 2
-          if (!a.dragging) {
-            a.vx -= impulse * nx
-            a.vy -= impulse * ny
-            a.vr += impulse * nx * 0.25
-            a.resting = false
-          }
-          if (!b.dragging) {
-            b.vx += impulse * nx
-            b.vy += impulse * ny
-            b.vr -= impulse * nx * 0.25
-            b.resting = false
-          }
-        }
-      }
-    }
-
     const tick = (_time: number, deltaTimeMs: number) => {
       const dt = Math.min(deltaTimeMs / 1000, 0.032)
-      const floorY = boundsHeight - radius - 8
-      const stageTopInDoc = stage.getBoundingClientRect().top + window.scrollY
-      const ceilingY = radius - stageTopInDoc
+      const floorLineY = getFloorLineY()
+      const ceilingLineY = getCeilingLineY()
 
       for (let i = 0; i < bodies.length; i++) {
         const body = bodies[i]
@@ -429,9 +775,13 @@
         if (body.dragging) {
           // Simulate weighted pendulum tilt while dragging
           const instVx = dt > 0 ? (body.x - body.prevX) / dt : 0
+          const instVy = dt > 0 ? (body.y - body.prevY) / dt : 0
           body.prevX = body.x
+          body.prevY = body.y
           const clampedVx = Math.max(-2000, Math.min(2000, instVx))
+          const clampedVy = Math.max(-2000, Math.min(2000, instVy))
           body.dragVx += (clampedVx - body.dragVx) * Math.min(1, dt * 16)
+          body.dragVy += (clampedVy - body.dragVy) * Math.min(1, dt * 16)
 
           // Hanging weight lags behind horizontal movement, creating a clockwise tilt moving right
           const targetAngle = Math.max(-34, Math.min(34, body.dragVx * 0.035))
@@ -459,21 +809,25 @@
         body.vx *= airDrag
         body.vr *= airDrag
 
+        const extent = getBoxHalfExtent(body)
+        const floorY = floorLineY - extent
+        const ceilingY = ceilingLineY + extent
+
         // Left wall
-        if (body.x < body.radius) {
+        if (body.x < extent) {
           const impactSpeed = Math.abs(body.vx)
           const incomingVx = body.vx
-          body.x = body.radius
+          body.x = extent
           body.vx = impactSpeed * bounce
           body.vr = body.vy * 0.2
           playBounceSound(impactSpeed, body.x, incomingVx)
         }
 
         // Right wall
-        if (body.x > boundsWidth - body.radius) {
+        if (body.x > boundsWidth - extent) {
           const impactSpeed = Math.abs(body.vx)
           const incomingVx = body.vx
-          body.x = boundsWidth - body.radius
+          body.x = boundsWidth - extent
           body.vx = -impactSpeed * bounce
           body.vr = -body.vy * 0.2
           playBounceSound(impactSpeed, body.x, incomingVx)
@@ -499,25 +853,34 @@
             body.vy = 0
           }
           body.vx *= Math.pow(friction * 0.92, dt * 60)
-          body.vr = body.vx * 0.85
 
-          if (Math.abs(body.vx) < 4 && Math.abs(body.vy) < 4) {
+          applyFloorGravityTorque(body, dt)
+          body.y = floorLineY - getBoxHalfExtent(body)
+
+          const nearestRightAngle = Math.round(body.rotation / 90) * 90
+          const isFlat = Math.abs(body.rotation - nearestRightAngle) < 0.5
+          if (
+            Math.abs(body.vx) < 4 &&
+            Math.abs(body.vy) < 4 &&
+            Math.abs(body.vr) < 4 &&
+            isFlat
+          ) {
             body.vx = 0
             body.vy = 0
             body.vr = 0
+            body.rotation = nearestRightAngle
             body.resting = true
           }
         }
       }
 
-      resolveCollisions()
+      resolveVelocityImpulses()
+      resolvePositions(floorLineY, ceilingLineY)
 
       for (let i = 0; i < bodies.length; i++) {
         const body = bodies[i]
-        if (!active[i] || body.dragging) continue
-        if (body.x < body.radius) body.x = body.radius
-        if (body.x > boundsWidth - body.radius) body.x = boundsWidth - body.radius
-        if (body.y > floorY) body.y = floorY
+        if (!active[i]) continue
+        clampBodyToBounds(body, floorLineY, ceilingLineY)
         syncBodyToDom(body)
       }
     }
@@ -529,14 +892,15 @@
       if (!entry) return
       boundsWidth = entry.contentRect.width
       boundsHeight = entry.contentRect.height
-      const floorY = Math.max(radius, boundsHeight - radius - 8)
+      const floorLineY = getFloorLineY()
 
       bodies.forEach((body) => {
-        if (body.x > boundsWidth - body.radius) {
-          body.x = Math.max(body.radius, boundsWidth - body.radius)
+        const extent = getBoxHalfExtent(body)
+        if (body.x > boundsWidth - extent) {
+          body.x = Math.max(extent, boundsWidth - extent)
         }
-        if (body.y > floorY) {
-          body.y = floorY
+        if (body.y > floorLineY - extent) {
+          body.y = Math.max(extent, floorLineY - extent)
         }
         if (!body.dragging) {
           body.resting = false
