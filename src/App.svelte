@@ -108,7 +108,7 @@
 
     <p class="recent type-text-medium">
       <RichText
-        text="I’ve been recently exploring Linux and developing [Broski](https://github.com/akshdzn/broski)"
+        text="I’ve been recently exploring [unkernel](https://github.com/pithings/unkernel) and developing tools with it"
         underlineColor="var(--accent-pink)"
       />
     </p>

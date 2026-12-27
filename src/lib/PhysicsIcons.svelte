@@ -530,6 +530,30 @@
     }
 
     const active = bodies.map(() => reducedMotion)
+    const supportIndex: number[] = bodies.map(() => -1)
+
+    const CONTACT_REST_SPEED = 45
+    const CONTACT_FRICTION = 0.65
+
+    const wakeAbove = (target: Body) => {
+      const queue: Body[] = [target]
+      const visited = new Set<Body>([target])
+      while (queue.length > 0) {
+        const cur = queue.pop()!
+        for (let i = 0; i < bodies.length; i++) {
+          const other = bodies[i]
+          if (visited.has(other) || !other.resting) continue
+          if (
+            other.y < cur.y &&
+            Math.abs(other.x - cur.x) < (cur.radius + other.radius) * 1.1
+          ) {
+            other.resting = false
+            visited.add(other)
+            queue.push(other)
+          }
+        }
+      }
+    }
 
     const resolvePositions = (floorLineY: number, ceilingLineY: number) => {
       const PUSH_ITERATIONS = 8
@@ -542,6 +566,7 @@
             const a = bodies[i]
             const b = bodies[j]
             if (!active[i] || !active[j]) continue
+            if (a.resting && b.resting) continue
 
             const contact = getRoundedSquareCollision(a, b)
             if (!contact) continue
@@ -549,18 +574,30 @@
             const { nx, ny, overlap } = contact
 
             if (!a.dragging && !b.dragging) {
-              a.x -= nx * (overlap * 0.5)
-              a.y -= ny * (overlap * 0.5)
-              b.x += nx * (overlap * 0.5)
-              b.y += ny * (overlap * 0.5)
+              const aSupportedByB = b.resting && !a.resting && ny > 0.7
+              const bSupportedByA = a.resting && !b.resting && ny < -0.7
+              if (aSupportedByB) {
+                a.x -= nx * overlap
+                a.y -= ny * overlap
+              } else if (bSupportedByA) {
+                b.x += nx * overlap
+                b.y += ny * overlap
+              } else {
+                a.x -= nx * (overlap * 0.5)
+                a.y -= ny * (overlap * 0.5)
+                b.x += nx * (overlap * 0.5)
+                b.y += ny * (overlap * 0.5)
+              }
             } else if (a.dragging && !b.dragging) {
               b.x += nx * overlap
               b.y += ny * overlap
               b.resting = false
+              wakeAbove(b)
             } else if (!a.dragging && b.dragging) {
               a.x -= nx * overlap
               a.y -= ny * overlap
               a.resting = false
+              wakeAbove(a)
             }
           }
         }
@@ -579,6 +616,7 @@
             const a = bodies[i]
             const b = bodies[j]
             if (!active[i] || !active[j]) continue
+            if (a.resting && b.resting) continue
 
             const contact = getRoundedSquareCollision(a, b)
             if (!contact) continue
@@ -592,10 +630,20 @@
               b.x += nx * overlap
               b.y += ny * overlap
             } else {
-              a.x -= nx * (overlap * 0.5)
-              a.y -= ny * (overlap * 0.5)
-              b.x += nx * (overlap * 0.5)
-              b.y += ny * (overlap * 0.5)
+              const aSupportedByB = b.resting && !a.resting && ny > 0.7
+              const bSupportedByA = a.resting && !b.resting && ny < -0.7
+              if (aSupportedByB) {
+                a.x -= nx * overlap
+                a.y -= ny * overlap
+              } else if (bSupportedByA) {
+                b.x += nx * overlap
+                b.y += ny * overlap
+              } else {
+                a.x -= nx * (overlap * 0.5)
+                a.y -= ny * (overlap * 0.5)
+                b.x += nx * (overlap * 0.5)
+                b.y += ny * (overlap * 0.5)
+              }
             }
           }
         }
@@ -609,6 +657,10 @@
 
     const resolveVelocityImpulses = () => {
       for (let i = 0; i < bodies.length; i++) {
+        supportIndex[i] = -1
+      }
+
+      for (let i = 0; i < bodies.length; i++) {
         for (let j = i + 1; j < bodies.length; j++) {
           const a = bodies[i]
           const b = bodies[j]
@@ -617,11 +669,22 @@
           const contact = getRoundedSquareCollision(
             a,
             b,
-            a.dragging || b.dragging ? 1 : 0,
+            a.dragging || b.dragging ? 1 : 0.5,
           )
           if (!contact) continue
 
           const { nx, ny } = contact
+
+          // Track vertical support for flat-stacked icons
+          if (Math.abs(ny) > 0.7) {
+            const maxSupportOffset = a.innerHalf + b.innerHalf
+            if (Math.abs(b.x - a.x) <= maxSupportOffset) {
+              if (ny > 0 && !a.dragging) supportIndex[i] = j
+              else if (ny < 0 && !b.dragging) supportIndex[j] = i
+            }
+          }
+
+          if (a.resting && b.resting) continue
 
           const avx = a.dragging ? a.dragVx : a.vx
           const avy = a.dragging ? a.dragVy : a.vy
@@ -634,23 +697,75 @@
 
           if (velAlongNormal > 0) continue
 
+          const impactSpeed = Math.abs(velAlongNormal)
+          const isHardImpact = impactSpeed > CONTACT_REST_SPEED
+          const restitution = isHardImpact ? bounce * 0.85 : 0
+
           playBounceSound(
-            Math.abs(velAlongNormal),
+            impactSpeed,
             (a.x + b.x) / 2,
             (avx + bvx) / 2,
           )
-          const impulse = (-(1 + bounce * 0.85) * velAlongNormal) / 2
-          if (!a.dragging) {
-            a.vx -= impulse * nx
-            a.vy -= impulse * ny
-            a.vr += impulse * nx * 0.25
-            a.resting = false
-          }
-          if (!b.dragging) {
+
+          const aStatic = a.dragging || (!isHardImpact && a.resting && ny < -0.7)
+          const bStatic = b.dragging || (!isHardImpact && b.resting && ny > 0.7)
+
+          const tx = -ny
+          const ty = nx
+          const velAlongTangent = rvx * tx + rvy * ty
+
+          if (aStatic && !bStatic) {
+            const impulse = -(1 + restitution) * velAlongNormal
             b.vx += impulse * nx
             b.vy += impulse * ny
-            b.vr -= impulse * nx * 0.25
-            b.resting = false
+            if (isHardImpact) {
+              b.vr -= impulse * nx * 0.25
+              b.resting = false
+              wakeAbove(b)
+            }
+            const jt = Math.max(
+              -CONTACT_FRICTION * impulse,
+              Math.min(CONTACT_FRICTION * impulse, -velAlongTangent),
+            )
+            b.vx += jt * tx
+            b.vy += jt * ty
+          } else if (bStatic && !aStatic) {
+            const impulse = -(1 + restitution) * velAlongNormal
+            a.vx -= impulse * nx
+            a.vy -= impulse * ny
+            if (isHardImpact) {
+              a.vr += impulse * nx * 0.25
+              a.resting = false
+              wakeAbove(a)
+            }
+            const jt = Math.max(
+              -CONTACT_FRICTION * impulse,
+              Math.min(CONTACT_FRICTION * impulse, -velAlongTangent),
+            )
+            a.vx -= jt * tx
+            a.vy -= jt * ty
+          } else if (!aStatic && !bStatic) {
+            const impulse = (-(1 + restitution) * velAlongNormal) / 2
+            a.vx -= impulse * nx
+            a.vy -= impulse * ny
+            b.vx += impulse * nx
+            b.vy += impulse * ny
+            if (isHardImpact) {
+              a.vr += impulse * nx * 0.25
+              b.vr -= impulse * nx * 0.25
+              a.resting = false
+              b.resting = false
+              wakeAbove(a)
+              wakeAbove(b)
+            }
+            const jt = Math.max(
+              -CONTACT_FRICTION * impulse,
+              Math.min(CONTACT_FRICTION * impulse, -velAlongTangent * 0.5),
+            )
+            a.vx -= jt * tx
+            a.vy -= jt * ty
+            b.vx += jt * tx
+            b.vy += jt * ty
           }
         }
       }
@@ -695,6 +810,7 @@
           gsap.killTweensOf(body.el)
           body.dragging = true
           body.resting = false
+          wakeAbove(body)
           body.vx = 0
           body.vy = 0
           body.vr = 0
@@ -876,6 +992,41 @@
 
       resolveVelocityImpulses()
       resolvePositions(floorLineY, ceilingLineY)
+
+      // Settle icons stacked on top of another icon (friction, upright torque, rest state)
+      for (let i = 0; i < bodies.length; i++) {
+        const body = bodies[i]
+        const supIdx = supportIndex[i]
+        if (!active[i] || body.dragging || body.resting || supIdx === -1) continue
+
+        const sup = bodies[supIdx]
+        if (sup.dragging) continue
+
+        const relVx = (body.vx - sup.vx) * Math.pow(friction * 0.85, dt * 60)
+        body.vx = sup.vx + relVx
+
+        if (Math.abs(body.vy) < CONTACT_REST_SPEED) {
+          body.vy = Math.max(0, sup.vy)
+        }
+
+        applyFloorGravityTorque(body, dt)
+
+        const nearestRightAngle = Math.round(body.rotation / 90) * 90
+        const isFlat = Math.abs(body.rotation - nearestRightAngle) < 0.5
+        if (
+          sup.resting &&
+          Math.abs(body.vx - sup.vx) < 4 &&
+          Math.abs(body.vy) < 4 &&
+          Math.abs(body.vr) < 4 &&
+          isFlat
+        ) {
+          body.vx = 0
+          body.vy = 0
+          body.vr = 0
+          body.rotation = nearestRightAngle
+          body.resting = true
+        }
+      }
 
       for (let i = 0; i < bodies.length; i++) {
         const body = bodies[i]
